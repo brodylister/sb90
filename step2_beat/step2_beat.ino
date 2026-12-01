@@ -103,9 +103,10 @@ void setup() {
   TIMSK1 |=  (1 << OCIE1A); // interrupt enable for compare match A
   TIFR1 =  (1 << OCF1A); // clear the compare match A flag
   interrupts();
-  TCCR1B |=  (1 << CS11) | (1 << CS10); // cs11 = 1, cs10 = 1
-
   setTempo(1200);
+
+  // start the clock!
+  TCCR1B |=  (1 << CS11) | (1 << CS10); // cs11 = 1, cs10 = 1
 }
 
 /*
