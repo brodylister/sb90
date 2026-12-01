@@ -34,13 +34,12 @@
 
 // ---------- your design decisions (from the paper exercise) ----------
 
-
-#define LAP_MIN_CYCLES_LOOKAHEAD 9999   // if the next beat is less than MAX + this many cycles away, the scheduler will split 
+#define LAP_MIN_CYCLES_LOOKAHEAD 10000   // if the next beat is less than MAX + this many cycles away, the scheduler will split 
                                         // the interval into two laps. This is to avoid a too-short lap that might get missed. 
                                         // handler will not schedule a lap for less than this many cycles (10000 = 40 ms)
-#define LAP_MIN_CYCLES_SPLIT 32767      // if the lookahead is too small, the next lap will be this value. the lap afterwards (last lap) will be the remainder.
-#define FIRST_LAP_CYCLES 4999           // the very first lap after setup will be this many cycles, so the first click is close to immediate. (5000 = 20 ms)
-#define CLICK_LAP_CYCLES 499            // the lap during which the click is playing will be this many cycles (500 = 2 ms)
+#define LAP_MIN_CYCLES_SPLIT 32768      // if the lookahead is too small, the next lap will be this value. the lap afterwards (last lap) will be the remainder.
+#define FIRST_LAP_CYCLES 5000           // the very first lap after setup will be this many cycles, so the first click is close to immediate. (5000 = 20 ms)
+#define CLICK_LAP_CYCLES 500            // the lap during which the click is playing will be this many cycles (500 = 2 ms)
 
 
 const uint32_t TIMER_HZ = 250000;        // TODO: counts per second of the timer you chose
@@ -57,9 +56,7 @@ const uint8_t PROBE_PIN = 22;       // scope channel 2: high while your handler 
 //       than one byte.
 volatile uint32_t currCountsToNextBeat = 125000;  // (wider than one byte)
 volatile uint32_t tempoCounts = 0;      // number of timer counts per beat (wider than one byte)
-volatile uint8_t  tempoFlag = 0;        // new tempo is ready for the handler to pick up, handler clears it
-volatile uint8_t  lastLapFlag = 0;      // handler sets it when the next beat is near (the compare value is less than max)
-volatile uint8_t  clickFlag = 0;        // handler sets it when the click is armed, handler clears it when the click is done
+volatile uint8_t  nextMatchIsBeat = 0;      // handler sets it when the next beat is near (the compare value is less than max)
 
 volatile uint8_t  beatFlag  = 0;    // handler sets it, loop() clears it
 volatile uint32_t beatCount = 0;    // handler increments it once per beat
@@ -76,15 +73,12 @@ void setTempo(uint16_t tempoTenths) {
   if (tempoTenths < TEMPO_MIN) tempoTenths = TEMPO_MIN;
   if (tempoTenths > TEMPO_MAX) tempoTenths = TEMPO_MAX;
   // TODO 2: compute the new timing numbers (interrupts stay ON for this)
-  uint64_t temp64 = (uint64_t)TIMER_HZ * 600UL;   // 600 = 60 * 10, to convert tenths of a BPM into seconds per beat
-  temp64 /= tempoTenths;              // now temp64 is the number of timer counts
-  uint32_t temp = (uint32_t)temp64;   // truncate to 32 bits, which is safe because TIMER_HZ * 600 / TEMPO_MIN < 2^32
-                                      // this is safe for prescaler 8 but NOT prescaler 1
+  uint32_t temp = TIMER_HZ * 600UL + ( tempoTenths / 2 );    // 600 = 60 * 10, to convert tenths of a BPM into seconds per beat
+  temp /= tempoTenths;                // prescaler lower than 64 would need 64 bit arithmetic
   // TODO 3: hand them to the handler so it can never see half of an update
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    tempoCounts = temp;
+    tempoCounts = temp - 1; // the handler counts from 0 to OCR1A, inclusive, so subtract 1
   }
-  tempoFlag = 1;
 }
 
 void setup() {
@@ -100,52 +94,26 @@ void setup() {
   // Configure timer1:
   // CS1[2:0] = 0b011 for prescale 64. This gives us 250kHz clock.
   // For mode 4 (Clear Timer on Compare (CTC)) WGM1[3:0] = 0b0100
+  TCCR1B = 0; // Stops timer. CS = 0, WGM13 = 0
   TCCR1A = 0; // clears default. WGM11 = 0, WGM10 = 0
-  TCCR1A |=  (1 << COM1A1) | (1 << COM1A0); // COM1A1 = 1, COM1A0 = 1 (last lap behavior so it clicks now)
-  TCCR1B = 0; // clears default. WGM13 = 0
-  TCCR1B |=  (1 << WGM12); // wgm12 = 1
-  TCCR1B |=  (1 << CS11) | (1 << CS10); // cs11 = 1, cs10 = 1
+  TCNT1 = 0; // timer starts at zero
   OCR1A = FIRST_LAP_CYCLES; // will click after defined value.
+  TCCR1A |=  (1 << COM1A1) | (1 << COM1A0); // COM1A1 = 1, COM1A0 = 1 (last lap behavior so it clicks now)
+  TCCR1B |=  (1 << WGM12); // wgm12 = 1
   TIMSK1 |=  (1 << OCIE1A); // interrupt enable for compare match A
-  TCNT1 = 0; // start timer at zero
+  TIFR1 =  (1 << OCF1A); // clear the compare match A flag
   interrupts();
+  TCCR1B |=  (1 << CS11) | (1 << CS10); // cs11 = 1, cs10 = 1
 
   setTempo(1200);
 }
 
 /*
-types of laps (L = last lap flag, C = click flag, B = beat flag, T = tempo flag)
-
-on reset or start
-  count is 20ms (FIRST_LAP_CYCLES), L = 0, C = 0
-
-last lap (the next beat is less than an interval away)
-  next lap will be a click lap (clear L, set C)
-  if T, update to new tempo and clear T
-  set COM to 11 (will click on next match)
-
-click lap (the beat has just occurred and the buzzer is playing)
-  set B
-  increment beatCount
-  set COM to 10 (will clear click on next match)
-  set interval to click lap amount [2ms] **will break if subdivision is less than this**
-  do normal lap arithmetic to figure out when the next beat is due
-  then check if C and subtract click lap amount from the remaining counts to next beat
-
-normal lap (the next beat is more than an interval away)
-  check if the next beat is more than the interval + lookahead away
-    if yes, next lap is a normal lap (do nothing)
-    if no, check if we need to split the lap
-      if yes, next lap is a split lap (set count to LAP_MIN_CYCLES_SPLIT and counts to tempo - LAP_MIN_CYCLES_SPLIT)
-      if no, the next lap is a last lap (set L)
-
-
-
-
-    FSM:
-    R -> last lap -> click lap -> normal lap (loop possible) -> back
-                             \,-> last lap -> back
-
+Lap sequence (for the handler to schedule the next beat):
+  1. first lap: FIRST_LAP_CYCLES
+  2. click lap: CLICK_LAP_CYCLES
+  3. last lap: tempoCounts - CLICK_LAP_CYCLES - 1
+  4. repeat from step 2
 */
 
 // TODO 5: the handler. Raise PROBE_PIN on entry and lower it on exit.
@@ -156,45 +124,28 @@ normal lap (the next beat is more than an interval away)
 ISR(TIMER1_COMPA_vect) {  // runs every time the timer reaches the compare value (usually 65536 unless tempo > 228)
   PINA = (1 << PINA0);    // toggle PROBE_PIN
 
-  if (lastLapFlag) {      // the beat is due on the next interval, so arm the click and schedule the next beat
-    lastLapFlag = 0;      // clear L
-    clickFlag = 1;        // set C
-    TCCR1A |= (1 << COM1A0);           // arm the click (the timer hardware will drive the pin high) CHECK THIS
-    if (tempoFlag) {    // do this slightly before the next beat, so the new tempo is in effect for the next beat
-      tempoFlag = 0;
-      ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        currCountsToNextBeat = tempoCounts;
-      }
-    }
-  } else if (clickFlag) {  // the click is currently playing, so disarm it and schedule the next beat
-    beatFlag = 1;          // set B
-    beatCount += 1;        // increment the beat count
-    TCCR1A &= ~(1 << COM1A0);   // COM1A0 = 0
-    OCR1A = CLICK_LAP_CYCLES;  // schedule the next interval
-    
+  if (nextMatchIsBeat) {
+    nextMatchIsBeat = 0;
+    beatFlag = 1;
+    beatCount += 1;
+    TCCR1A &= ~(1 << COM1A0);                                   // disarm the click (the timer hardware will drive the pin low)
+    OCR1A = CLICK_LAP_CYCLES;                                   // schedule the next interval
+    currCountsToNextBeat = tempoCounts - CLICK_LAP_CYCLES - 1;  // decrement the remaining counts to the next beat
+                                                                // tempoCounts is one less, CLICK is 1 less, so subtract 1 more to account for the current interval
+  } else if (currCountsToNextBeat > (65535 + LAP_MIN_CYCLES_LOOKAHEAD)) {  // the next beat is more than one interval + lookahead away, so schedule the next interval
+    OCR1A = 65535;                                              // schedule the next interval
+    currCountsToNextBeat -= 65536;                              // decrement the remaining counts to the next beat
+  } else if (currCountsToNextBeat > 65535) {                    // SPLIT: calculated lap would be too small, split the next two
+    OCR1A = LAP_MIN_CYCLES_SPLIT;                               // schedule the next interval
+    currCountsToNextBeat -= LAP_MIN_CYCLES_SPLIT + 1;           // decrement the remaining counts to the next beat
+  } else {                                                      // the next beat is less than one interval away
+    OCR1A = currCountsToNextBeat - 1;                           // schedule the next beat
+    nextMatchIsBeat = 1;                                        // set the beat flag, next handler run will click
+    TCCR1A |= (1 << COM1A0);                                    // arm the click (the timer hardware will drive the pin high)
   }
 
-
-  if (currCountsToNextBeat > (65535 + LAP_MIN_CYCLES_LOOKAHEAD)) {  // the next beat is more than one interval + lookahead away, so schedule the next interval
-    OCR1A = 65535;                     // schedule the next interval
-    currCountsToNextBeat -= 65536;     // decrement the remaining counts to the next beat
-
-  } else if (currCountsToNextBeat > 65535) { // calculated lap would be too small, split the next two
-    OCR1A = LAP_MIN_CYCLES_SPLIT;          // schedule the next interval
-    currCountsToNextBeat -= LAP_MIN_CYCLES_SPLIT;  // decrement the remaining counts to the next beat
-  } else {                            // the next beat is less than one interval away
-    OCR1A = currCountsToNextBeat;     // schedule the next beat
-    lastLapFlag = 1;                   // set the last lap flag so we know to arm the click on the next interval
-  }
-
-  if (clickFlag) {
-    currCountsToNextBeat -= CLICK_LAP_CYCLES;  // decrement the remaining counts to the next beat
-    clickFlag = 0;       // clear C
-  }
-  
   PINA = (1 << PINA0);  // toggle PROBE_PIN
 }
-
 
 void loop() {
   // ----- deliberately slow main code: leave it in while you test -----
