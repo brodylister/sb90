@@ -125,21 +125,22 @@ void showTempo(uint16_t tempoTenths) {
   t[2] = (tempoTenths / 10) % 10;
   t[1] = (tempoTenths / 100) % 10;
   t[0] = (tempoTenths / 1000) % 10;
-  uint8_t temp[4] = t;
+  uint8_t temp[4];
   for (uint8_t i = 0; i < 4; i++) {
     temp[i] = SEG_PATTERN[t[i]] + ((i == 2) ? SEG_DP : ~SEG_DP);  // add decimal point to the second digit
   }
-  for (uint8_t i = 0; i < 4; i++) {
-    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-      frame[i] = temp[i];
-    }
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    frame[0] = temp[0];
+    frame[1] = temp[1];
+    frame[2] = temp[2];
+    frame[3] = temp[3];
   }
 }
 
 // Main code only. beat = 1..9.
 void showBeat(uint8_t beat) {
   // TODO: write one pattern into frame[4].
-  uint8_t b = (beatCount % 10);  // show the last digit of the beat count
+  uint8_t b = (beat % 10);  // show the last digit of the beat count
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     frame[4] = SEG_PATTERN[b];
   }
@@ -229,7 +230,6 @@ ISR(TIMER1_COMPA_vect) {  // runs every time the timer reaches the compare value
     nextMatchIsBeat = 0;
     beatFlag = 1;
     beatCount += 1;
-    showBeat();
     TCCR1A &= ~(1 << COM1A0);                                   // disarm the click (the timer hardware will drive the pin low)
     OCR1A = CLICK_LAP_CYCLES - 1;                                   // schedule the next interval
     currCountsToNextBeat = tempoCounts - CLICK_LAP_CYCLES;  // decrement the remaining counts to the next beat (tempo)
@@ -275,6 +275,7 @@ void loop() {
   static uint32_t nextReport = 0;
   if (beatFlag) {
     beatFlag = 0;
+    showBeat(beatCount);
     uint32_t n;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { n = beatCount; }
     if (n >= nextReport) {
