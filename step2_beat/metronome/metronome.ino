@@ -34,12 +34,12 @@
 
 // ---------- your design decisions (from the paper exercise) ----------
 
-#define LAP_MIN_CYCLES_LOOKAHEAD 10000   // if the next beat is less than MAX + this many cycles away, the scheduler will split 
+#define LAP_MIN_CYCLES_LOOKAHEAD 1000   // if the next beat is less than MAX + this many cycles away, the scheduler will split 
                                         // the interval into two laps. This is to avoid a too-short lap that might get missed. 
                                         // handler will not schedule a lap for less than this many cycles (10000 = 40 ms)
 #define LAP_MIN_CYCLES_SPLIT 32768      // if the lookahead is too small, the next lap will be this value. the lap afterwards (last lap) will be the remainder.
 #define FIRST_LAP_CYCLES 5000           // the very first lap after setup will be this many cycles, so the first click is close to immediate. (5000 = 20 ms)
-#define CLICK_LAP_CYCLES 1000            // the lap during which the click is playing will be this many cycles (500 = 2 ms)
+#define CLICK_LAP_CYCLES 500            // the lap during which the click is playing will be this many cycles (500 = 2 ms)
 
 
 const uint32_t TIMER_HZ = 250000;        // TODO: counts per second of the timer you chose
@@ -73,9 +73,9 @@ const uint8_t NUM_DIGITS = 5;             // 4 tempo digits + 1 beat digit
 
 // One byte per numeral: which segments are lit. Bit 0 = a ... bit 6 = g.
 // TODO: fill in the ten patterns for YOUR wiring and polarity. 0, 1, 2, ... 9
-const uint8_t SEG_PATTERN[10] = { 0b0000000, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111 };
+const uint8_t SEG_PATTERN[10] = { 0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111 };
 
-const uint8_t SEG_DP    = 1;              // TODO: the decimal-point bit
+const uint8_t SEG_DP    = 0b10000000;              // TODO: the decimal-point bit
 const uint8_t SEG_BLANK = 0b00000000;              // TODO: the pattern for "all segments off"
 
 // What the display should show right now, already converted to segment bytes.
@@ -127,7 +127,7 @@ void showTempo(uint16_t tempoTenths) {
   t[0] = (tempoTenths / 1000) % 10;
   uint8_t temp[4];
   for (uint8_t i = 0; i < 4; i++) {
-    temp[i] = SEG_PATTERN[t[i]] + ((i == 2) ? SEG_DP : ~SEG_DP);  // add decimal point to the second digit
+    temp[i] = SEG_PATTERN[t[i]] | ((i == 2) ? SEG_DP : 0);  // add decimal point to the third digit
   }
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     frame[0] = temp[0];
@@ -171,6 +171,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(CLICK_PIN, OUTPUT);
   pinMode(PROBE_PIN, OUTPUT);
+  pinMode(PROBE_PIN2, OUTPUT);
   displaySetup();
 
   // TODO 4: timer setup. Decide what the very first beat should do:
