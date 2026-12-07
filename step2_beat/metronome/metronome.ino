@@ -42,7 +42,7 @@
 #define CLICK_LAP_CYCLES 500            // the lap during which the click is playing will be this many cycles (500 = 2 ms)
 
 
-const uint32_t TIMER_HZ = 250000;        // TODO: counts per second of the timer you chose
+const uint32_t TIMER_HZ = 250000;        // TODO: coun ts per second of the timer you chose
 const uint16_t TEMPO_MIN = 1;       // tenths of a BPM
 const uint16_t TEMPO_MAX = 9999;
 
@@ -128,6 +128,12 @@ void showTempo(uint16_t tempoTenths) {
   uint8_t temp[4];
   for (uint8_t i = 0; i < 4; i++) {
     temp[i] = SEG_PATTERN[t[i]] | ((i == 2) ? SEG_DP : 0);  // add decimal point to the third digit
+  }
+  if (t[0] == 0) {
+    temp[0] = SEG_BLANK;
+    if (t[1] == 0) {
+      temp[1] = SEG_BLANK;
+    }
   }
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     frame[0] = temp[0];
