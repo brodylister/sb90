@@ -1,9 +1,38 @@
 /*
+  STEP 2 - An accurate beat                    (paper first, then code; 2 to 3 hours)
+
+  GOAL
+    One short pulse per beat on CLICK_PIN, at any tempo from 30.0 to 999.9 BPM,
+    with drift inside 0.1 BPM and jitter you have measured. No display, no
+    buttons, no subdivisions yet. Tempo is typed into the Serial Monitor.
+
+  DO THE PAPER EXERCISE IN THE BUILD-STEPS DOC BEFORE WRITING ANY CODE.
+  The numbers you work out there go into the TODOs below.
+
+  RULES
+    - Tempo is an integer in tenths of a BPM (1200 means 120.0). No floats in
+      timing code. (The test harness uses one float to parse what you type.
+      That is fine: it is not timing code.)
+    - No division inside a handler.
+    - Schedule each beat from the previous IDEAL beat time, never from "now".
+    - Do not touch Timer0.
+
+  NAMES YOU MAY NEED (depends on the method you chose on paper)
+    Everything from step 1, plus:
+    Normal mode (WGM = 0), TCNTn, OCRnA / OCRnB / OCRnC
+    COMnx1:0 and the "Compare Output Mode, non-PWM" table
+    TIFRn and OCFnA (how do you clear a flag?)
+    uint32_t arithmetic and the UL suffix on constants
+
+  PASS CHECK
+    See the build-steps doc. In short: correct period on the scope at 30.0,
+    120.0 and 999.9; no hiccup when the tempo changes; a drift log over 20
+    minutes; a jitter number from the scope.
 */
 
 #include <util/atomic.h>
 
-// ---------- design decisions ----------
+// ---------- your design decisions (from the paper exercise) ----------
 
 #define LAP_MIN_CYCLES_LOOKAHEAD 1000   // if the next beat is less than MAX + this many cycles away, the scheduler will split 
                                         // the interval into two laps. This is to avoid a too-short lap that might get missed. 
@@ -13,16 +42,19 @@
 #define CLICK_LAP_CYCLES 500            // the lap during which the click is playing will be this many cycles (500 = 2 ms)
 
 
-const uint32_t TIMER_HZ = 250000;    
+const uint32_t TIMER_HZ = 250000;        // TODO: coun ts per second of the timer you chose
 const uint16_t TEMPO_MIN = 1;       // tenths of a BPM
 const uint16_t TEMPO_MAX = 9999;
 
 const uint8_t CLICK_PIN = 11;       // scope channel 1. OC1A
-const uint8_t PROBE_PIN = 22;       // scope channel 2: high while handler1 runs (PINA0)
-const uint8_t PROBE_PIN2 = 23;      // scope channel 3: high while handler3 runs (PINA1)
+const uint8_t PROBE_PIN = 22;       // scope channel 2: high while your handler runs (PINA0)
+const uint8_t PROBE_PIN2 = 23;      // scope channel 3: high while your handler runs (PINA1)
 
 // ---------- shared between main code and the handler ----------
 
+// TODO: declare what the handler needs in order to schedule the next beat.
+//       Mark each one volatile. Put a comment beside every one that is wider
+//       than one byte.
 volatile uint32_t currCountsToNextBeat = 125000;  // (wider than one byte)
 volatile uint32_t tempoCounts = 0;      // number of timer counts per beat (wider than one byte)
 volatile uint8_t  nextMatchIsBeat = 0;      // handler sets it when the next beat is near (the compare value is less than max)
@@ -41,22 +73,25 @@ volatile uint32_t beatCount = 0;    // handler increments it once per beat
 //     portL  D49, D48, D47, D46,  D45,  D44, D43, D42,
 //     portG                                                D41,     D40,        D39,
 
-
 const uint8_t NUM_DIGITS = 5;             // 4 tempo digits + 1 beat digit
 
 // One byte per numeral: which segments are lit. Bit 0 = a ... bit 6 = g.
+// TODO: fill in the ten patterns for YOUR wiring and polarity. 0, 1, 2, ... 9
 const uint8_t SEG_PATTERN[10] = { 0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111 };
 
-const uint8_t SEG_DP    = 0b10000000;              // the decimal-point bit
-const uint8_t SEG_BLANK = 0b00000000;              // the pattern for "all segments off"
+const uint8_t SEG_DP    = 0b10000000;              // TODO: the decimal-point bit
+const uint8_t SEG_BLANK = 0b00000000;              // TODO: the pattern for "all segments off"
 
 // What the display should show right now, already converted to segment bytes.
 // Main code writes it; the tick handler reads it.
 volatile uint8_t frame[NUM_DIGITS];
 volatile uint8_t nextDigit = 0;  // which digit comes next in scanStep()
 
+// Button values
+uint8_t 
+
 void displaySetup() {
-  // segment port and digit pins as outputs, everything off.
+  // TODO: segment port and digit pins as outputs, everything off.
   for (uint8_t i = 30; i <= 37; i++) pinMode(i, OUTPUT);
   pinMode(21, OUTPUT);
   pinMode(20, OUTPUT);
@@ -67,10 +102,24 @@ void displaySetup() {
   PORTD &= ~((1 << PORTD0) | (1 << PORTD1) | (1 << PORTD2) | (1 << PORTD3) | (1 << PORTD7));
 }
 
+void buttonSetup() {
+  pinMode(49, INPUT_PULLDOWN);
+  pinMode(48, INPUT_PULLDOWN);
+  pinMode(47, INPUT_PULLDOWN);
+  pinMode(46, INPUT_PULLDOWN);
+  pinMode(45, INPUT_PULLDOWN);
+  pinMode(44, INPUT_PULLDOWN);
+  pinMode(43, INPUT_PULLDOWN);
+  pinMode(42, INPUT_PULLDOWN);
+  pinMode(41, INPUT_PULLDOWN);
+  pinMode(40, INPUT_PULLDOWN);
+  pinMode(39, INPUT_PULLDOWN);
+}
+
 // Called from the 1 kHz tick handler, once per tick (or once per N ticks:
 // decide what scan rate you want and justify it).
 void scanStep() {
-  // in this order:
+  // TODO, in this order:
   //   1. all digits off
   //   2. put the next digit's byte from frame[] on the segment port
   //   3. that digit on
@@ -89,8 +138,8 @@ void scanStep() {
 
 // Main code only. tempoTenths = 1200 should show "120.0".
 void showTempo(uint16_t tempoTenths) {
-  // split into four digits, look up patterns, add the decimal point.
-  // 
+  // TODO: split into four digits, look up patterns, add the decimal point.
+  //       Decide what 60.0 looks like: leading zero or blank?
   //       Write the results into frame[0..3].
   uint8_t t[4];
   t[3] = tempoTenths % 10;  // tenths
@@ -115,6 +164,12 @@ void showTempo(uint16_t tempoTenths) {
   }
 }
 
+// Main code only. Debounce buttons, increment/decrement tempo, and call setTempo() if it changed.
+void checkButtons() {
+  
+
+}
+
 // Main code only. beat = 1..9.
 void showBeat(uint8_t beat) {
   // TODO: write one pattern into frame[4].
@@ -124,8 +179,7 @@ void showBeat(uint8_t beat) {
   }
 }
 
-// ---------- tempo to timing ----------
-// convert input tempo in tenths to correct number of counts
+// Main code only. Constrains argument and safely writes to the handler's count.
 void setTempo(uint16_t tempoTenths) {
   // TODO 1: clamp to TEMPO_MIN .. TEMPO_MAX
   if (tempoTenths < TEMPO_MIN) tempoTenths = TEMPO_MIN;
@@ -146,7 +200,9 @@ void setup() {
   pinMode(PROBE_PIN, OUTPUT);
   pinMode(PROBE_PIN2, OUTPUT);
   displaySetup();
-
+  showTempo(1200);
+  showBeat(0);
+  buttonSetup();
   // TODO 4: timer setup. Decide what the very first beat should do:
   //         click at once, or one interval after start?
   
@@ -192,9 +248,10 @@ Lap sequence (for the handler to schedule the next beat):
   4. repeat from step 2
 */
 
-//         The handler for Timer1. Raise PROBE_PIN on entry and lower it on exit.
-//         It must produce or arm the click, work out when the next beat is
+// TODO 5: the handler. Raise PROBE_PIN on entry and lower it on exit.
+//         It must: produce or arm the click, work out when the next beat is
 //         due, increment beatCount, and set beatFlag.
+//         How does the click pulse END? Decide who is responsible for that.
 
 ISR(TIMER1_COMPA_vect) {  // runs every time the timer reaches the compare value (usually 65536 unless tempo > 228)
   PINA = (1 << PINA0);    // toggle PROBE_PIN
@@ -228,10 +285,10 @@ ISR(TIMER3_COMPA_vect) {  // runs every 1ms
 }
 
 void loop() {
-  // ----- deliberately slow main code: leave it in to test -----
+  // ----- deliberately slow main code: leave it in while you test -----
   delay(37);
 
-  // ----- test harness: type 120.0 or 999.9 and press Enter -----
+  // ----- test harness (provided): type 120.0 or 999.9 and press Enter -----
   if (Serial.available()) {
     float bpm = Serial.parseFloat();
     while (Serial.available()) Serial.read();
@@ -243,7 +300,7 @@ void loop() {
     }
   }
 
-  // ----- drift log: turn on "Show timestamp" in the Serial Monitor -----
+  // ----- drift log (provided): turn on "Show timestamp" in the Serial Monitor -----
   // Prints one line each time the beat count passes another multiple of 100.
   static uint32_t nextReport = 0;
   if (beatFlag) {
